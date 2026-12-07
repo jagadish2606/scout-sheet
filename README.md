@@ -14,6 +14,7 @@ It reads official GRID match data and answers three questions a coach would othe
 
 - [Methodology](docs/METHODOLOGY.md): how each number is calculated, in plain language, and where the estimates stop.
 - [AI workflow story](docs/AI_WORKFLOW_STORY.md): how the project was built with coding agents, and four problems that review caught.
+- [JetBrains tools](docs/JETBRAINS_TOOLS.md): which JetBrains tools were used and how.
 
 ## Features
 
