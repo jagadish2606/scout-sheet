@@ -6,7 +6,7 @@ Cloud9 x JetBrains hackathon, Category 1: VALORANT tactical scouting
 
 Scouting an opponent usually means hours of manual VOD review: watching rounds one by one to note where utility goes, who carries the Operator and what repeats. Scout Sheet answers those questions from official GRID match data and shows the round counts behind every claim.
 
-It is rule-based and runs locally; no external AI service is used.
+It is rule-based and runs locally; no external AI service is used. The project has 82 automated tests.
 
 ## GRID data used
 
@@ -21,7 +21,7 @@ All inputs come from the local GRID starter repository:
 
 `build_cache.py` streams each feed and writes seven Parquet tables to the git-ignored `cache/` folder: `rounds`, `casts`, `kills`, `damage`, `buys`, `spawn_positions` and `plants`. The app analyses only this cache, never the raw feeds.
 
-- **Which series.** By default, Cloud9 and Cloud9 GC series plus same-event series featuring their opponents (about 97). `--all` processes all 857 VALORANT series.
+- **Which series.** By default, Cloud9 and Cloud9 GC series plus same-event series featuring their opponents (97). `--all` processes all 857 VALORANT series, which gives 160 teams across 10 circuits.
 - **Cleaning.** Invalid sessions and rolled-back games are excluded.
 - **Clock.** Cast, kill and damage times count from `round-ended-freezetime`. Negative times are buy phase.
 - **Buys.** At the end of freeze time, each player's inventory (Operator or not) and position are saved.

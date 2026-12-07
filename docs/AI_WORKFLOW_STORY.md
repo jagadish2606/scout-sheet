@@ -10,7 +10,7 @@ Producing code was not the hard part. The hard part was making sure every percen
 
 I acted as product owner and reviewer; coding agents in JetBrains Air and PyCharm wrote the code. I gave the agent one focused task at a time, then opened the running app and checked the result before giving it the next one.
 
-The git history shows that rhythm: 15 commits with specific subjects such as "Utility Map screen", "Counter Plan tab" and "Estimated landing positions", and fixes that follow a feature by minutes.
+The git history shows that rhythm: commits with specific subjects such as "Utility Map screen", "Counter Plan tab" and "Estimated landing positions", and fixes that follow a feature by minutes.
 
 ## Four moments where review caught a real problem
 
