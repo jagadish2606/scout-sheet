@@ -26,7 +26,7 @@ The git history shows that rhythm: commits with specific subjects such as "Utili
 
 - All 857 VALORANT series in the GRID data are processed; 817 of them produced round data.
 - 160 teams are selectable across 10 circuits: VCT Americas, Masters and eight Game Changers circuits.
-- 82 automated tests pass.
+- 85 automated tests pass.
 - Three analysis tabs, a self-scout mode and a printable report.
 
 ## What I learned

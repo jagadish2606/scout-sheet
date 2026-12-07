@@ -24,7 +24,7 @@ from analysis.operator import (
 )
 from analysis.report import generate_scouting_report
 from analysis.sites import load_cached_site_centres, site_label
-from analysis.text import team_possessive
+from analysis.text import player_labels, team_possessive
 from analysis.zones import (
     POSITION_MODES,
     casts_for_position as _casts_for_position,
@@ -746,20 +746,22 @@ def _profile_engagements(
     return engagements, player_summary
 
 
+def _player_picker(matched, team_name):
+    columns = [column for column in ("player_id", "player_name", "team_name") if column in matched]
+    labels = player_labels(matched[columns], team_name)
+    player_ids = ["all", *sorted(labels, key=lambda player_id: labels[player_id].casefold())]
+    display_labels = {"all": "All players", **labels}
+    return st.sidebar.selectbox(
+        "Player (optional)", player_ids, format_func=lambda value: display_labels[value],
+    )
+
+
 def _render_utility_tab(tables, team_name, team_id, map_name, selected_side, side, shapes, site_centres, report_data):
     _download_report(report_data, "utility")
     rounds, casts, buys = tables["rounds"], tables["casts"], tables["buys"]
     denominator = eligible_rounds(rounds, team_id, map_name, side)
     matched, unmatched = match_casts_to_rounds(casts, denominator)
-    player_rows = matched.dropna(subset=["player_id", "player_name"])[["player_id", "player_name"]].drop_duplicates()
-    player_rows["label"] = player_rows["player_name"].astype(str) + " [" + player_rows["player_id"].astype(str) + "]"
-    player_rows = player_rows.sort_values("label", key=lambda values: values.str.casefold())
-    player_ids = ["all", *player_rows["player_id"].astype(str).tolist()]
-    player_labels = {"all": "All players"}
-    player_labels.update(dict(zip(player_rows["player_id"].astype(str), player_rows["label"])))
-    player_id = st.sidebar.selectbox(
-        "Player (optional)", player_ids, format_func=lambda value: player_labels[value],
-    )
+    player_id = _player_picker(matched, team_name)
     agent_options = sorted(matched["agent"].dropna().astype(str).unique(), key=str.casefold)
     agent_widget_key = f"utility_agent_widget_{team_id}"
     if st.session_state.get(agent_widget_key, "all") not in ["all", *agent_options]:

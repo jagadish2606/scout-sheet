@@ -6,7 +6,7 @@ Cloud9 x JetBrains hackathon, Category 1: VALORANT tactical scouting
 
 Scouting an opponent usually means hours of manual VOD review: watching rounds one by one to note where utility goes, who carries the Operator and what repeats. Scout Sheet answers those questions from official GRID match data and shows the round counts behind every claim.
 
-It is rule-based and runs locally; no external AI service is used. The project has 82 automated tests.
+It is rule-based and runs locally; no external AI service is used. The project has 85 automated tests.
 
 ## GRID data used
 

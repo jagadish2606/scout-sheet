@@ -7,7 +7,7 @@ It reads official GRID match data and answers three questions a coach would othe
 ## At a glance
 
 - **Coverage:** all 857 VALORANT series in the GRID data are processed, and 817 of them produced round data. That gives 160 teams across 10 circuits: VCT Americas, Masters and eight Game Changers circuits.
-- **Tests:** 82 automated tests.
+- **Tests:** 85 automated tests.
 - **Data license:** no GRID data and no cache files are in this repository. See [Data and license](#data-and-license).
 
 ## Documentation
@@ -102,7 +102,7 @@ Steps 3 to 6 were run in order in a fresh clone on macOS 15 (Apple M4 Pro). The 
    uv run python -m unittest discover -s tests
    ```
 
-   All 82 tests run once a cache exists. Before that, one test that compares both tabs on real cached data is skipped.
+   All 85 tests run once a cache exists. Before that, one test that compares both tabs on real cached data is skipped.
 
 ### First look
 

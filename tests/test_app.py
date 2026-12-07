@@ -10,7 +10,7 @@ from streamlit.testing.v1 import AppTest
 
 from analysis.abilities import CATEGORIES
 from analysis.landing import build_walkable_mask
-from analysis.text import team_possessive
+from analysis.text import player_labels, team_possessive
 from app import (
     _category_counts,
     _map_figure,
@@ -23,6 +23,7 @@ from app import (
     _operator_strip_figure,
     _navigate_counter_card,
     _padded_axis_range,
+    _player_picker,
     _sentinel_summary,
     _separate_zone_markers,
     _set_ability_category,
@@ -31,6 +32,52 @@ from app import (
 
 
 class UtilityMapAppTests(unittest.TestCase):
+    def test_player_picker_displays_names_but_returns_player_ids(self):
+        def player_picker_app():
+            import pandas as pd
+            import streamlit as st
+            from app import _player_picker
+
+            selected = _player_picker(pd.DataFrame([
+                {"player_id": "1195", "player_name": "mitch", "team_name": "Cloud9"},
+            ]), "Cloud9")
+            st.text(f"Selected player ID: {selected}")
+
+        app = AppTest.from_function(player_picker_app).run()
+
+        self.assertFalse(app.exception)
+        picker = app.sidebar.selectbox[0]
+        self.assertEqual(picker.options, ["All players", "mitch"])
+        self.assertNotIn("1195", picker.options)
+
+        picker.select("mitch").run()
+
+        self.assertFalse(app.exception)
+        self.assertEqual(app.text[0].value, "Selected player ID: 1195")
+
+    def test_player_labels_choose_one_common_spelling_per_player(self):
+        labels = player_labels(pd.DataFrame([
+            {"player_id": "p1", "player_name": "Kess", "team_name": "Team A"},
+            {"player_id": "p1", "player_name": "kess", "team_name": "Team A"},
+            {"player_id": "p1", "player_name": "Kess", "team_name": "Team A"},
+            {"player_id": "p2", "player_name": None, "team_name": "Team A"},
+        ]), "Team A")
+
+        self.assertEqual(labels, {"p1": "Kess", "p2": "Unknown player"})
+
+    def test_player_labels_disambiguate_by_team_then_number_same_team_collisions(self):
+        labels = player_labels(pd.DataFrame([
+            {"player_id": "p1", "player_name": "irene", "team_name": "Team A"},
+            {"player_id": "p2", "player_name": "irene", "team_name": "Team B"},
+            {"player_id": "p3", "player_name": "irene", "team_name": "Team A"},
+        ]), "Selected team")
+
+        self.assertEqual(labels, {
+            "p1": "irene (Team A) #1",
+            "p2": "irene (Team B)",
+            "p3": "irene (Team A) #2",
+        })
+
     def test_welcome_panel_starts_open_and_remembers_collapse_for_session(self):
         def welcome_app():
             from app import _render_welcome_panel
