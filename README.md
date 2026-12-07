@@ -177,10 +177,12 @@ Steps 3 to 6 were run in order in a fresh clone on macOS 15 (Apple M4 Pro). The 
 
 ## Screenshots
 
+Regenerate these images with `uv run python scripts/take_screenshots.py`.
+
 ![Utility Map](docs/images/utility-map.png)
 
 ![Operator Profiler](docs/images/operator-profiler.png)
 
-![Counter Plan in self-scout mode](docs/images/counter-plan.png)
+![Counter Plan for G2 Esports](docs/images/counter-plan.png)
 
 ![Printable scouting report](docs/images/scouting-report.png)
