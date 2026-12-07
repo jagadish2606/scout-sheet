@@ -23,9 +23,17 @@ from analysis.operator import (
     operator_engagements,
 )
 from analysis.report import generate_scouting_report
-from analysis.sites import disambiguate_zone_labels, label_zones, load_cached_site_centres, site_label
+from analysis.sites import load_cached_site_centres, site_label
 from analysis.text import team_possessive
-from analysis.zones import aggregate_zone_cells, eligible_rounds, filter_casts, match_casts_to_rounds, merge_zone_cells
+from analysis.zones import (
+    POSITION_MODES,
+    casts_for_position as _casts_for_position,
+    default_position_mode,
+    eligible_rounds,
+    filter_casts,
+    match_casts_to_rounds,
+    utility_zones,
+)
 from config import DATA_DIR
 
 
@@ -329,7 +337,9 @@ def _map_for_team(map_name, map_options, map_counts, default_map, team_changed):
     return map_name
 
 
-def _navigate_counter_card(target_tab, map_name, selected_side, team_id, category=None, agent=None):
+def _navigate_counter_card(
+    target_tab, map_name, selected_side, team_id, category=None, agent=None, position_mode=None,
+):
     st.session_state["scout_tabs"] = target_tab
     st.session_state["shared_side"] = selected_side
     tab_key = "operator" if target_tab == "Operator Profiler" else "utility"
@@ -340,7 +350,11 @@ def _navigate_counter_card(target_tab, map_name, selected_side, team_id, categor
     if target_tab == "Utility Map":
         st.session_state["ability_category"] = category or "all"
         st.session_state[f"utility_agent_widget_{team_id}"] = agent or "all"
-        st.session_state[f"utility_position_{team_id}_{category or 'all'}"] = "Caster"
+        position_key = f"utility_position_{team_id}_{category or 'all'}"
+        if position_mode is None:
+            st.session_state.pop(position_key, None)
+        else:
+            st.session_state[position_key] = position_mode
 
 
 def _sentinel_summary(buys, team_id, map_name):
@@ -467,20 +481,6 @@ def _map_figure(
     )
     figure.update_yaxes(scaleanchor="x", scaleratio=1, constrain="domain")
     return figure
-
-
-def _casts_for_position(casts, position_mode):
-    """Return cast rows with x/y set to the requested display and zone position."""
-    selected = casts.copy()
-    if position_mode != "Estimated landing":
-        return selected
-    selected["caster_x"] = pd.to_numeric(selected["x"], errors="coerce")
-    selected["caster_y"] = pd.to_numeric(selected["y"], errors="coerce")
-    landing_x = pd.to_numeric(selected["landing_x"], errors="coerce") if "landing_x" in selected else selected["caster_x"]
-    landing_y = pd.to_numeric(selected["landing_y"], errors="coerce") if "landing_y" in selected else selected["caster_y"]
-    selected["x"] = landing_x.fillna(selected["caster_x"])
-    selected["y"] = landing_y.fillna(selected["caster_y"])
-    return selected
 
 
 def _operator_strip_figure(rounds, player_shares, show_all=False):
@@ -812,24 +812,16 @@ def _render_utility_tab(tables, team_name, team_id, map_name, selected_side, sid
         else category_base_casts[category_base_casts["category"].eq(category)].copy()
     )
     position_key = f"utility_position_{team_id}_{category}"
-    has_estimates = filtered_casts.get(
-        "estimated", pd.Series(False, index=filtered_casts.index),
-    ).fillna(False).astype(bool).any()
     if position_key not in st.session_state:
-        st.session_state[position_key] = "Estimated landing" if category == "placeable" or has_estimates else "Caster"
+        st.session_state[position_key] = default_position_mode(filtered_casts, category)
     position_mode = st.radio(
-        "Position", ("Caster", "Estimated landing"), horizontal=True, key=position_key,
+        "Position", POSITION_MODES, horizontal=True, key=position_key,
         help="Estimated landing projects aim direction to a wall or range limit using the density silhouette.",
     )
     position_casts = _casts_for_position(filtered_casts, position_mode)
     if position_mode == "Estimated landing":
         st.caption("Estimated landing points use aim direction and the walkability mask; they are not exact utility positions.")
-    cell_zones = label_zones(
-        aggregate_zone_cells(position_casts, denominator), map_name, site_centres,
-    )
-    zones = disambiguate_zone_labels(
-        merge_zone_cells(cell_zones), map_name, site_centres,
-    )
+    zones = utility_zones(position_casts, denominator, map_name, site_centres)
     shape = shapes.get(map_name)
     arrow_zone = 1 if not zones.empty else None
     if show_dots and position_mode == "Estimated landing":
@@ -1100,6 +1092,7 @@ def _render_counter_plan_tab(
         "Utility tendencies use this map; Operator-holder and buy-rate evidence pools all maps for the selected side. "
         "All card templates are generated locally."
     )
+    st.caption("Utility cards use the Utility Map's merged zones and position mode.")
     plan = generate_counter_plan(
         tables["rounds"], tables["casts"], tables["buys"], tables["kills"], tables["damage"],
         tables["spawn_positions"], team_id, team_name, map_name, side, site_centres,
@@ -1121,7 +1114,7 @@ def _render_counter_plan_tab(
                 on_click=_navigate_counter_card,
                 args=(
                     card["navigation_tab"], card["map"], selected_side, team_id,
-                    card.get("category"), card.get("agent"),
+                    card.get("category"), card.get("agent"), card.get("position_mode"),
                 ),
             )
     if plan["watch_list"]:

@@ -4,7 +4,6 @@ import math
 
 import pandas as pd
 
-from analysis.abilities import ability_display_name
 from analysis.operator import (
     aggressiveness_label,
     aggressiveness_score,
@@ -14,12 +13,19 @@ from analysis.operator import (
 )
 from analysis.sites import site_label
 from analysis.text import team_possessive
-from analysis.zones import eligible_rounds, filter_casts, match_casts_to_rounds
+from analysis.zones import (
+    CELL_SIZE,
+    casts_for_position,
+    default_position_mode,
+    eligible_rounds,
+    filter_casts,
+    match_casts_to_rounds,
+    utility_zones,
+)
 
 
 ROUND_KEYS = ["series_id", "game_id", "round_number"]
 CONFIDENCE_ORDER = {"High": 0, "Medium": 1, "Low": 2}
-CELL_SIZE = 400
 
 
 def confidence_level(rounds, percentage):
@@ -31,10 +37,6 @@ def confidence_level(rounds, percentage):
     if rounds >= 20 and percentage >= 35:
         return "Medium"
     return None
-
-
-def _percentage(numerator, denominator):
-    return 100 * numerator / denominator if denominator else 0.0
 
 
 def _time_window(seconds):
@@ -86,18 +88,21 @@ def _buy_snapshot_fact(side, summary):
     )
 
 
-def _utility_cards(rounds, casts, team_id, team_name, map_name, side, site_centres, self_scout):
+def _utility_cards(
+    rounds, casts, team_id, team_name, map_name, side, site_centres, self_scout, position_mode=None,
+):
     display_side = "defense" if side == "defender" else "attack"
     if casts.empty:
         return []
     denominator = eligible_rounds(rounds, team_id, map_name, side)
     if denominator.empty:
         return []
-    total_rounds = len(denominator.drop_duplicates(ROUND_KEYS))
     matched, _ = match_casts_to_rounds(casts, denominator)
     selected = filter_casts(
         matched, seconds_range=(0, 100), include_remote=False, include_buy_phase=True,
     )
+    position_mode = position_mode or default_position_mode(selected)
+    selected = casts_for_position(selected, position_mode)
     selected["x"] = pd.to_numeric(selected["x"], errors="coerce")
     selected["y"] = pd.to_numeric(selected["y"], errors="coerce")
     selected = selected.dropna(subset=["x", "y"])
@@ -105,33 +110,41 @@ def _utility_cards(rounds, casts, team_id, team_name, map_name, side, site_centr
         return []
     selected["cell_x"] = (selected["x"] / CELL_SIZE).map(math.floor)
     selected["cell_y"] = (selected["y"] / CELL_SIZE).map(math.floor)
+    zones = utility_zones(selected, denominator, map_name, site_centres)
     cards = []
-    group_columns = ["ability", "agent", "cell_x", "cell_y"]
-    for (ability, agent, cell_x, cell_y), group in selected.groupby(group_columns, dropna=False, sort=False):
-        rounds_used = group[ROUND_KEYS].astype("string").drop_duplicates().shape[0]
-        percentage = _percentage(rounds_used, total_rounds)
+    for zone in zones.itertuples(index=False):
+        zone_cells = set(zone.cells)
+        cell_matches = pd.Series(
+            [(cell_x, cell_y) in zone_cells for cell_x, cell_y in zip(selected["cell_x"], selected["cell_y"])],
+            index=selected.index,
+        )
+        ability_matches = selected["ability"].fillna("Unknown").astype(str).eq(str(zone.ability))
+        group = selected[ability_matches & cell_matches]
+        rounds_used = int(zone.rounds_used)
+        total_rounds = int(zone.total_rounds)
+        percentage = float(zone.percentage)
         confidence = _card_confidence(total_rounds, percentage)
         if confidence is None:
             continue
-        zone = site_label(map_name, (cell_x + 0.5) * CELL_SIZE, (cell_y + 0.5) * CELL_SIZE, site_centres)
-        ability_name = ability_display_name(ability)
+        zone_label = str(zone.site_label)
+        ability_name = str(zone.ability_name)
         window, window_count, cast_count = _dominant_cast_window(group)
-        series_count = int(group["series_id"].nunique())
+        series_count = int(zone.series_count)
         if self_scout:
             tendency = (
-                f"Opponents can expect {ability_name} at {zone} in {percentage:.0f}% of your "
+                f"Opponents can expect {ability_name} at {zone_label} in {percentage:.0f}% of your "
                 f"{display_side} rounds ({rounds_used:,}/{total_rounds:,}), mostly during {window}."
             )
-            title = f"Your {ability_name} at {zone}"
+            title = f"Your {ability_name} at {zone_label}"
             response = "Consider varying timing or position."
         else:
             tendency = (
-                f"Expect {ability_name} at {zone} in {percentage:.0f}% of {display_side} rounds — "
+                f"Expect {ability_name} at {zone_label} in {percentage:.0f}% of {display_side} rounds — "
                 f"most casts happen {window}."
             )
-            title = f"{ability_name} at {zone}"
+            title = f"{ability_name} at {zone_label}"
             response = (
-                f"Clear it with utility or avoid the {zone} lane before executing; "
+                f"Clear it with utility or avoid the {zone_label} lane before executing; "
                 f"most casts happen {window}."
             )
         cards.append({
@@ -151,10 +164,11 @@ def _utility_cards(rounds, casts, team_id, team_name, map_name, side, site_centr
             "total_rounds": total_rounds,
             "series_count": series_count,
             "category": group.iloc[0]["category"],
-            "agent": str(agent),
-            "ability": str(ability),
+            "agent": str(zone.agent),
+            "ability": str(zone.ability),
             "map": map_name,
             "side": side,
+            "position_mode": position_mode,
             "navigation_tab": "Utility Map",
         })
     return cards
@@ -364,22 +378,24 @@ def _operator_cards(
 
 def generate_counter_cards(
     rounds, casts, buys, kills, damage, spawn_positions, team_id, team_name, map_name, side,
-    site_centres=None, self_scout=False, spawn_estimates=None,
+    site_centres=None, self_scout=False, spawn_estimates=None, position_mode=None,
 ):
     """Build strong local rule-based cards, ordered by confidence and prevalence."""
     return generate_counter_plan(
         rounds, casts, buys, kills, damage, spawn_positions, team_id, team_name, map_name,
-        side, site_centres, self_scout, spawn_estimates,
+        side, site_centres, self_scout, spawn_estimates, position_mode,
     )["cards"]
 
 
 def generate_counter_plan(
     rounds, casts, buys, kills, damage, spawn_positions, team_id, team_name, map_name, side,
-    site_centres=None, self_scout=False, spawn_estimates=None,
+    site_centres=None, self_scout=False, spawn_estimates=None, position_mode=None,
 ):
     """Build ranked strong tendencies and lower-confidence watch-list entries."""
     site_centres = site_centres or {}
-    cards = _utility_cards(rounds, casts, team_id, team_name, map_name, side, site_centres, self_scout)
+    cards = _utility_cards(
+        rounds, casts, team_id, team_name, map_name, side, site_centres, self_scout, position_mode,
+    )
     cards.extend(_operator_cards(
         rounds, buys, kills, damage, spawn_positions, team_id, team_name, map_name, side,
         site_centres, self_scout, spawn_estimates,

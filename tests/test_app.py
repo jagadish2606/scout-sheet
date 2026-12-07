@@ -330,7 +330,9 @@ class UtilityMapAppTests(unittest.TestCase):
     def test_counter_card_navigation_preserves_matching_filters(self):
         state = {}
         with patch("app.st.session_state", state):
-            _navigate_counter_card("Utility Map", "Lotus", "defense", "team-a", "placeable", "cypher")
+            _navigate_counter_card(
+                "Utility Map", "Lotus", "defense", "team-a", "placeable", "cypher", "Estimated landing",
+            )
 
         self.assertEqual(state["scout_tabs"], "Utility Map")
         self.assertEqual(state["utility_map_widget_team-a"], "Lotus")
@@ -338,7 +340,7 @@ class UtilityMapAppTests(unittest.TestCase):
         self.assertEqual(state["shared_side"], "defense")
         self.assertEqual(state["ability_category"], "placeable")
         self.assertEqual(state["utility_agent_widget_team-a"], "cypher")
-        self.assertEqual(state["utility_position_team-a_placeable"], "Caster")
+        self.assertEqual(state["utility_position_team-a_placeable"], "Estimated landing")
 
 
 if __name__ == "__main__":

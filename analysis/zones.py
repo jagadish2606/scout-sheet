@@ -5,9 +5,12 @@ import math
 import pandas as pd
 
 from analysis.abilities import ability_category, ability_display_name, ability_is_remote_cast
+from analysis.sites import disambiguate_zone_labels, label_zones
 
 
 ROUND_KEYS = ["series_id", "game_id", "round_number"]
+POSITION_MODES = ("Caster", "Estimated landing")
+CELL_SIZE = 400
 ZONE_COLUMNS = [
     "cell_x", "cell_y", "x", "y", "rounds_used", "total_rounds", "percentage",
     "series_count", "ability", "ability_name", "agent", "player_name", "casts",
@@ -85,7 +88,28 @@ def filter_casts(
     return selected
 
 
-def aggregate_zone_cells(casts, denominator_rounds, cell_size=400):
+def default_position_mode(casts, category=None):
+    """Return the Utility Map's initial position mode for the selected casts."""
+    estimated = casts.get("estimated", pd.Series(False, index=casts.index))
+    has_estimates = estimated.fillna(False).astype(bool).any()
+    return "Estimated landing" if category == "placeable" or has_estimates else "Caster"
+
+
+def casts_for_position(casts, position_mode):
+    """Return cast rows with x/y set to the requested display and zone position."""
+    selected = casts.copy()
+    if position_mode != "Estimated landing":
+        return selected
+    selected["caster_x"] = pd.to_numeric(selected["x"], errors="coerce")
+    selected["caster_y"] = pd.to_numeric(selected["y"], errors="coerce")
+    landing_x = pd.to_numeric(selected["landing_x"], errors="coerce") if "landing_x" in selected else selected["caster_x"]
+    landing_y = pd.to_numeric(selected["landing_y"], errors="coerce") if "landing_y" in selected else selected["caster_y"]
+    selected["x"] = landing_x.fillna(selected["caster_x"])
+    selected["y"] = landing_y.fillna(selected["caster_y"])
+    return selected
+
+
+def aggregate_zone_cells(casts, denominator_rounds, cell_size=CELL_SIZE):
     """Aggregate casts into cells and count distinct rounds used in each cell."""
     total_rounds = len(denominator_rounds.drop_duplicates(ROUND_KEYS))
     valid = casts.dropna(subset=["x", "y"]).copy()
@@ -138,7 +162,7 @@ def aggregate_zone_cells(casts, denominator_rounds, cell_size=400):
     ).reset_index(drop=True)
 
 
-def merge_zone_cells(zones, cell_size=400, max_distance=600):
+def merge_zone_cells(zones, cell_size=CELL_SIZE, max_distance=600):
     """Merge connected neighbouring cells with the same ability and site label."""
     if zones.empty:
         return zones.reindex(columns=ZONE_COLUMNS).copy()
@@ -204,6 +228,12 @@ def merge_zone_cells(zones, cell_size=400, max_distance=600):
         ["rounds_used", "casts", "cell_x", "cell_y"],
         ascending=[False, False, True, True], kind="stable",
     ).reset_index(drop=True)
+
+
+def utility_zones(position_casts, denominator, map_name, site_centres):
+    """Build the same labeled, merged, disambiguated zones used by the Utility Map."""
+    cell_zones = label_zones(aggregate_zone_cells(position_casts, denominator), map_name, site_centres)
+    return disambiguate_zone_labels(merge_zone_cells(cell_zones), map_name, site_centres)
 
 
 def calculate_zone_percentage(

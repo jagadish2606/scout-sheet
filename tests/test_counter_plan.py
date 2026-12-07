@@ -1,11 +1,129 @@
 import unittest
+from pathlib import Path
 
 import pandas as pd
 
 from analysis.counter_plan import confidence_level, generate_counter_cards, generate_counter_plan
+from analysis.sites import load_cached_site_centres
+from analysis.zones import (
+    casts_for_position,
+    default_position_mode,
+    eligible_rounds,
+    filter_casts,
+    match_casts_to_rounds,
+    utility_zones,
+)
 
 
 class CounterPlanTests(unittest.TestCase):
+    def test_top_utility_card_matches_merged_estimated_landing_zone(self):
+        rounds = pd.DataFrame([
+            {
+                "series_id": "s1", "game_id": "g1", "round_number": number,
+                "team_id": "c9", "map": "Lotus", "side": "defender",
+            }
+            for number in range(1, 51)
+        ])
+        casts = pd.DataFrame([
+            {
+                "series_id": "s1", "game_id": "g1", "round_number": number,
+                "team_id": "c9", "map": "Lotus", "side": "defender",
+                "player_id": "p1", "player_name": "OXY", "agent": "cypher",
+                "ability": "trapwire", "seconds_into_round": 10.0,
+                "x": caster_x, "y": 100.0, "landing_x": landing_x,
+                "landing_y": 100.0, "estimated": True,
+            }
+            for landing_x, caster_x, start in ((10000.0, 100.0, 1), (10400.0, 5000.0, 16))
+            for number in range(start, start + 15)
+        ])
+        site_centres = {"lotus": {"A": {"x": 10000.0, "y": 100.0}}}
+        position_mode = default_position_mode(casts)
+        position_casts = casts_for_position(casts, position_mode)
+        empty_buys = pd.DataFrame(columns=[
+            "team_id", "map", "side", "series_id", "game_id", "round_number",
+            "player_id", "player_name", "agent", "has_operator",
+        ])
+        map_zones = utility_zones(position_casts, rounds, "Lotus", site_centres)
+        plan = generate_counter_plan(
+            rounds, casts, empty_buys, pd.DataFrame(), pd.DataFrame(), pd.DataFrame(),
+            "c9", "Cloud9", "Lotus", "defender", site_centres, position_mode=position_mode,
+        )
+        utility_cards = [card for card in plan["cards"] if card["type"] == "Utility"]
+
+        self.assertEqual(position_mode, "Estimated landing")
+        self.assertEqual(len(map_zones), 1)
+        self.assertEqual(utility_cards[0]["rounds"], 30)
+        self.assertEqual(utility_cards[0]["total_rounds"], 50)
+        self.assertEqual(utility_cards[0]["frequency"], 60.0)
+        self.assertEqual(
+            (utility_cards[0]["rounds"], utility_cards[0]["total_rounds"], utility_cards[0]["frequency"]),
+            (int(map_zones.iloc[0]["rounds_used"]), int(map_zones.iloc[0]["total_rounds"]), map_zones.iloc[0]["percentage"]),
+        )
+        self.assertEqual(utility_cards[0]["position_mode"], "Estimated landing")
+
+    def test_cloud9_lotus_defense_counter_card_matches_cached_utility_map_zone(self):
+        cache_dir = Path(__file__).parent.parent / "cache"
+        rounds_path = cache_dir / "rounds.parquet"
+        casts_path = cache_dir / "casts.parquet"
+        if not rounds_path.is_file() or not casts_path.is_file():
+            self.skipTest("Local GRID cache is not available")
+
+        rounds = pd.read_parquet(rounds_path)
+        casts = pd.read_parquet(casts_path)
+        cloud9_rounds = rounds[rounds["team_name"].astype(str).str.casefold().eq("cloud9")]
+        if cloud9_rounds.empty:
+            self.skipTest("Cloud9 rounds are not present in the local GRID cache")
+        team_id = cloud9_rounds["team_id"].astype(str).value_counts().index[0]
+        team_rounds = rounds[rounds["team_id"].astype(str).eq(team_id)]
+        team_casts = casts[casts["team_id"].astype(str).eq(team_id)]
+        site_centres = load_cached_site_centres(cache_dir) if (cache_dir / "site_centres.json").is_file() else {}
+        denominator = eligible_rounds(team_rounds, team_id, "Lotus", "defender")
+        if denominator.empty:
+            self.skipTest("Cloud9 Lotus defense rounds are not present in the local GRID cache")
+        matched, _ = match_casts_to_rounds(team_casts, denominator)
+        filtered = filter_casts(
+            matched, seconds_range=(0, 100), include_remote=False, include_buy_phase=True,
+        )
+        position_mode = default_position_mode(filtered)
+        all_category_zones = utility_zones(
+            casts_for_position(filtered, position_mode), denominator, "Lotus", site_centres,
+        )
+        empty_buys = pd.DataFrame(columns=[
+            "team_id", "map", "side", "series_id", "game_id", "round_number",
+            "player_id", "player_name", "agent", "has_operator",
+        ])
+        plan = generate_counter_plan(
+            team_rounds, team_casts, empty_buys, pd.DataFrame(), pd.DataFrame(), pd.DataFrame(),
+            team_id, "Cloud9", "Lotus", "defender", site_centres, self_scout=True,
+            position_mode=position_mode,
+        )
+        utility_cards = [card for card in plan["cards"] if card["type"] == "Utility"]
+        self.assertTrue(utility_cards)
+        card = utility_cards[0]
+        top_zone = all_category_zones.iloc[0]
+        self.assertEqual(card["ability"], top_zone["ability"])
+        self.assertEqual(
+            (card["rounds"], card["total_rounds"], card["frequency"]),
+            (int(top_zone["rounds_used"]), int(top_zone["total_rounds"]), top_zone["percentage"]),
+        )
+
+        map_filters = filter_casts(
+            matched, category=card["category"], agent=card["agent"], seconds_range=(0, 100),
+            include_remote=False, include_buy_phase=True,
+        )
+        card_filter_zones = utility_zones(
+            casts_for_position(map_filters, card["position_mode"]), denominator, "Lotus", site_centres,
+        )
+        matching_zones = card_filter_zones[card_filter_zones["ability"].eq(card["ability"])]
+        self.assertFalse(matching_zones.empty)
+        self.assertEqual(
+            (card["rounds"], card["total_rounds"], card["frequency"]),
+            (
+                int(matching_zones.iloc[0]["rounds_used"]),
+                int(matching_zones.iloc[0]["total_rounds"]),
+                matching_zones.iloc[0]["percentage"],
+            ),
+        )
     @staticmethod
     def _operator_profile_tables(early=False, aggressive=False):
         rounds = pd.DataFrame([
@@ -283,7 +401,7 @@ class CounterPlanTests(unittest.TestCase):
                 "series_id": "s1", "game_id": "g1", "round_number": number,
                 "team_id": "c9", "map": "Lotus", "side": "defender", "player_id": "p1",
                 "player_name": "OXY", "agent": "cypher", "ability": "trapwire",
-                "seconds_into_round": 5, "x": cell * 1000 + 100, "y": 100,
+                "seconds_into_round": 5, "x": cell * 1200 + 100, "y": 100,
             }
             for cell, count in ((0, 13), (1, 17), (2, 18))
             for number in range(1, count + 1)
@@ -321,7 +439,7 @@ class CounterPlanTests(unittest.TestCase):
                 "round_number": number, "team_id": "c9", "map": "Lotus", "side": "defender",
                 "player_id": "p1", "player_name": "OXY", "agent": "cypher",
                 "ability": "trapwire", "seconds_into_round": 10.0,
-                "x": cell * 700 + 100.0, "y": 100.0,
+                "x": cell * 1200 + 100.0, "y": 100.0,
             }
             for cell in range(9)
             for number in range(1, (41 if cell == 0 else 26))
