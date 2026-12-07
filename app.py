@@ -24,7 +24,12 @@ from analysis.operator import (
 )
 from analysis.report import generate_scouting_report
 from analysis.sites import load_cached_site_centres, site_label
-from analysis.text import player_labels, team_possessive
+from analysis.text import (
+    location_phrase,
+    player_labels,
+    standard_setup_line,
+    team_possessive,
+)
 from analysis.zones import (
     POSITION_MODES,
     casts_for_position as _casts_for_position,
@@ -648,7 +653,7 @@ def _operator_headline(
                 early = int(timed.between(0, 20, inclusive="left").sum())
                 facts.append(
                     f"{100 * early / len(timed):.0f}% of {primary['player_name']}'s defense Operator engagements "
-                    f"happen in 0–20 s ({early:,}/{len(timed):,})."
+                    f"happen in the first 20 s ({early:,}/{len(timed):,})."
                 )
             known = engagements.loc[
                 ~engagements["aggressiveness"].eq("unknown"), "aggressiveness",
@@ -659,8 +664,27 @@ def _operator_headline(
                     "passive": "holds passive angles",
                     "standard": "takes standard angles",
                 }.get(known.index[0], "engages")
-                site = _most_common(engagements["site_label"]) or "an unknown area"
-                facts.append(f"{primary['player_name']} {angle_style} at {site}.")
+                if str(map_name).casefold() == "all maps":
+                    if "map" in engagements and not engagements.empty:
+                        top_map = str(engagements["map"].dropna().astype(str).value_counts().index[0])
+                        map_engagements = engagements[engagements["map"].astype(str).eq(top_map)]
+                        site = _most_common(map_engagements["site_label"])
+                        location = (
+                            f"on {top_map.title()}, {location_phrase(site)}"
+                            if site and str(site).casefold() not in {"site unknown", "unlabeled area"}
+                            else None
+                        )
+                    else:
+                        location = None
+                else:
+                    site = _most_common(engagements["site_label"])
+                    location = (
+                        location_phrase(site)
+                        if site and str(site).casefold() not in {"site unknown", "unlabeled area"}
+                        else None
+                    )
+                if location:
+                    facts.append(f"{primary['player_name']} {angle_style} {location}.")
     return " ".join(facts) if facts else None
 
 
@@ -776,7 +800,7 @@ def _render_utility_tab(tables, team_name, team_id, map_name, selected_side, sid
     )
     include_buy_phase = st.sidebar.toggle(
         "Include buy phase", value=True,
-        help="Include casts with negative times, before the round-ended-freezetime event.",
+        help="Include casts recorded before the round begins.",
         key=f"include_buy_phase_{team_id}",
     )
     include_remote = st.sidebar.toggle(
@@ -877,19 +901,19 @@ def _render_utility_tab(tables, team_name, team_id, map_name, selected_side, sid
         st.markdown(
             "Zone evidence is per distinct round. The denominator is all rounds for this team, map and side; "
             "player, agent, category, remote-cast and time filters affect casts, not that denominator. "
-            "Round time starts at `round-ended-freezetime`; negative seconds are buy-phase casts. Site labels "
+            "Round time starts when the buy phase ends; earlier casts are during the buy phase. Site labels "
             "are approximate, based on plant positions clustered around named site callouts. The grey background "
             "uses all-team cast and kill positions from the local cache rather than Riot map artwork. Estimated "
-            "landing points project the caster's aim direction to a density-derived wall or range limit; they "
+            "landing points project the caster's aim direction to an estimated wall boundary or range limit; they "
             "are estimates, not exact utility landing positions or verified wall geometry. Operator aggression "
-            "uses the saved full-data `cache/spawn_estimates.json` anchors when that map is present, and falls "
-            "back to this team's freeze-end median positions only for maps without a saved estimate."
+            "uses estimated spawn positions from all matches when available, and falls back to this team's "
+            "median positions at the end of the buy phase on maps without those estimates."
         )
     map_column, zones_column = st.columns([1.7, 1])
     with map_column:
         st.subheader(f"{map_name.title()} · {selected_side.title()}")
         if shape is None:
-            st.warning("No cached positions are available for this map.")
+            st.warning("No recorded positions are available for this map.")
         else:
             st.plotly_chart(
                 _map_figure(
@@ -969,11 +993,11 @@ def _render_operator_tab(
     metrics = st.columns(4)
     metrics[0].metric("Series" if map_name == "All maps" else "Map series", f"{series_count:,}")
     metrics[1].metric("Team rounds", f"{eligible_count:,}")
-    metrics[2].metric("Buy snapshots", f"{observed_count:,}")
+    metrics[2].metric("Buy-phase observations", f"{observed_count:,}")
     metrics[3].metric("Operator rounds", f"{overall['held_rounds']:,}")
-    st.caption(f"Buy snapshot coverage: {observed_count:,} of {eligible_count:,} team rounds.")
+    st.caption(f"Recorded buy-phase observations: {observed_count:,} of {eligible_count:,} team rounds.")
     if observed_count < 20:
-        st.warning(f"Small sample: only {observed_count:,} rounds have a recorded freeze-time buy snapshot.")
+        st.warning(f"Small sample: only {observed_count:,} rounds have a recorded observation at the end of the buy phase.")
     if selected_eligible_count < 20:
         st.warning(f"Small sample: only {selected_eligible_count:,} team rounds are in the selected {selected_side} filter.")
 
@@ -988,7 +1012,7 @@ def _render_operator_tab(
             f"{int(summary['held_rounds']):,} / {int(summary['observed_rounds']):,} ({summary['rate']:.0f}%)",
         )
         column.caption(
-            f"Buy snapshots: {int(summary['observed_rounds']):,} / {int(summary['eligible_rounds']):,} rounds",
+            f"Recorded observations: {int(summary['observed_rounds']):,} / {int(summary['eligible_rounds']):,} rounds",
         )
 
     st.subheader("Who buys the Operator")
@@ -1033,9 +1057,9 @@ def _render_operator_tab(
     st.caption("A handoff is a different holder set between successive Operator rounds; comparisons reset each game and across missing snapshots.")
 
     st.subheader("Defense setup positions and engagements")
-    st.caption("Operator-holder kill/damage encounters only; times are measured from round-ended-freezetime.")
+    st.caption("Operator-holder kill/damage encounters only; times start when the buy phase ends.")
     if len(engagements) < 20:
-        st.warning(f"Small sample: {len(engagements):,} deduplicated Operator engagements on defense.")
+        st.warning(f"Small sample: {len(engagements):,} Operator engagements on defense after overlapping damage and kill events are combined.")
     if map_name == "All maps":
         st.info("Pick one map in the Map filter to view the engagement map; All maps is used for aggregate timing evidence only.")
     elif shapes.get(map_name) is None:
@@ -1047,14 +1071,16 @@ def _render_operator_tab(
 
     st.subheader("Aggressive vs passive angles")
     st.caption(
-        "Aggression uses full-data median freeze-end anchors from cache/spawn_estimates.json when available; "
-        "maps without a saved estimate fall back to this team's medians. It is a rough directional proxy."
+        "Aggression uses estimated spawn positions from all matches when available; maps without an estimate "
+        "fall back to this team's median positions at the end of the buy phase. It is a rough directional measure."
     )
     profiled_players = player_aggression[player_aggression["engagements"].ge(10)]
     if profiled_players.empty:
         st.info("No player has 10 or more defense engagements in this filter; per-player angle profiles are withheld.")
     else:
-        display_aggression = profiled_players.drop(columns=["player_id"], errors="ignore")
+        display_aggression = profiled_players.drop(columns=["player_id"], errors="ignore").rename(
+            columns={"player_name": "Player"},
+        )
         st.dataframe(
             display_aggression, width="stretch", hide_index=True,
             column_config={
@@ -1070,7 +1096,7 @@ def _render_operator_tab(
         )
     st.caption(f"Engagement sample: {len(engagements):,} defense engagements; time buckets omit unknown times.")
     st.caption(
-        "Possession is sampled at round-ended-freezetime and does not track later pickups or drops. "
+        "Possession is sampled at the end of the buy phase and does not track later pickups or drops. "
         "Rapid damage ticks against one player are grouped with a resulting kill when within 1.5 seconds."
     )
 
@@ -1101,6 +1127,9 @@ def _render_counter_plan_tab(
         self_scout=team_name in {"Cloud9", "Cloud9 GC"},
         spawn_estimates=spawn_estimates,
     )
+    setup_line = standard_setup_line(plan.get("standard_setup", []))
+    if setup_line:
+        st.caption(setup_line)
     cards = plan["cards"]
     if not cards:
         st.info("No strong tendencies at this sample size.")

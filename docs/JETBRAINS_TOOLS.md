@@ -56,7 +56,7 @@ At the end of this phase (`469ccd4`) the project had 80 automated tests.
 
 - 857 VALORANT series processed.
 - 160 teams across 10 circuits.
-- 85 automated tests.
+- 89 automated tests.
 
 ## What is evidence and what is my account
 

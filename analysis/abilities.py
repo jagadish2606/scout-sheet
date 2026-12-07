@@ -55,6 +55,8 @@ _REMOTE_CAST_BY_AGENT = {
     "omen": {"dark-cover"},
 }
 
+_VISION_BLOCK_WALLS = {"barrier-orb", "blaze", "fast-lane", "high-tide", "cascade"}
+
 _DISPLAY_NAMES = {
     "frag-ment": "FRAG/ment",
     "null-cmd": "NULL/cmd",
@@ -90,6 +92,11 @@ def ability_is_remote_cast(ability, agent=None):
     ability = _normalize(ability)
     agent = _normalize(agent)
     return ability in _REMOTE_CAST_BY_AGENT.get(agent, set())
+
+
+def ability_blocks_vision(ability, agent=None):
+    """Return whether an ability is a smoke or a wall that blocks vision."""
+    return ability_category(ability, agent) == "smoke" or _normalize(ability) in _VISION_BLOCK_WALLS
 
 
 def ability_display_name(ability):

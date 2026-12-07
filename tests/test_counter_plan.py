@@ -16,6 +16,114 @@ from analysis.zones import (
 
 
 class CounterPlanTests(unittest.TestCase):
+    def _empty_buys(self):
+        return pd.DataFrame(columns=[
+            "team_id", "map", "side", "series_id", "game_id", "round_number",
+            "player_id", "player_name", "agent", "has_operator",
+        ])
+
+    def _utility_plan(self, used_rounds, live_cast_index=None):
+        rounds = pd.DataFrame([
+            {
+                "series_id": "s1", "game_id": "g1", "round_number": number,
+                "team_id": "g2", "map": "Lotus", "side": "defender",
+            }
+            for number in range(1, 51)
+        ])
+        casts = pd.DataFrame([
+            {
+                "series_id": "s1", "game_id": "g1", "round_number": number,
+                "team_id": "g2", "map": "Lotus", "side": "defender",
+                "player_id": "p1", "player_name": "Player", "agent": "cypher",
+                "ability": "trapwire", "seconds_into_round": 10 if number == live_cast_index else -10,
+                "x": 6368.0, "y": 668.2,
+            }
+            for number in range(1, used_rounds + 1)
+        ])
+        return generate_counter_plan(
+            rounds, casts, self._empty_buys(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(),
+            "g2", "G2 Esports", "Lotus", "defender",
+            {"lotus": {"B": {"x": 6368.0, "y": 668.2}}},
+        )
+
+    def test_utility_responses_match_ability_categories(self):
+        rounds = pd.DataFrame([
+            {
+                "series_id": "s1", "game_id": "g1", "round_number": number,
+                "team_id": "g2", "map": "Lotus", "side": "defender",
+            }
+            for number in range(1, 51)
+        ])
+        abilities = [
+            ("cypher", "trapwire"),
+            ("jett", "cloudburst"),
+            ("raze", "guided-salvo"),
+            ("sova", "recon-bolt"),
+            ("phoenix", "curveball"),
+            ("phoenix", "blaze"),
+            ("breach", "fault-line"),
+        ]
+        casts = pd.DataFrame([
+            {
+                "series_id": "s1", "game_id": "g1", "round_number": number,
+                "team_id": "g2", "map": "Lotus", "side": "defender",
+                "player_id": "p1", "player_name": "Player", "agent": agent,
+                "ability": ability, "seconds_into_round": 10, "x": 2500.0, "y": 0.0,
+            }
+            for agent, ability in abilities
+            for number in range(1, 51)
+        ])
+        empty_buys = self._empty_buys()
+        cards = generate_counter_plan(
+            rounds, casts, empty_buys, pd.DataFrame(), pd.DataFrame(), pd.DataFrame(),
+            "g2", "G2 Esports", "Lotus", "defender",
+            {"lotus": {"A": {"x": 0.0, "y": 0.0}}},
+        )["cards"]
+        by_ability = {card["ability"]: card for card in cards if card["type"] == "Utility"}
+
+        self.assertIn("clear it before you commit", by_ability["trapwire"]["response"].casefold())
+        self.assertIn("expect this vision block every round", by_ability["cloudburst"]["response"].casefold())
+        self.assertIn("plan your entry around it", by_ability["cloudburst"]["response"].casefold())
+        self.assertIn("don't stack on this spot", by_ability["guided-salvo"]["response"].casefold())
+        self.assertIn("expect them to know you're there", by_ability["recon-bolt"]["response"].casefold())
+        self.assertIn("play cover or shoot the device", by_ability["recon-bolt"]["response"].casefold())
+        self.assertIn("turn away or swing off-angle", by_ability["curveball"]["response"].casefold())
+        self.assertIn("expect this vision block every round", by_ability["blaze"]["response"].casefold())
+        self.assertNotIn("clear", by_ability["fault-line"]["response"].casefold())
+        self.assertNotIn("vision block", by_ability["fault-line"]["response"].casefold())
+        self.assertTrue(all("at near" not in card["tendency"].casefold() for card in by_ability.values()))
+
+        smoke_casts = casts[casts["ability"].eq("cloudburst")].head(30)
+        most_rounds_plan = generate_counter_plan(
+            rounds, smoke_casts, empty_buys, pd.DataFrame(), pd.DataFrame(), pd.DataFrame(),
+            "g2", "G2 Esports", "Lotus", "defender",
+            {"lotus": {"A": {"x": 0.0, "y": 0.0}}},
+        )
+        smoke_card = next(card for card in most_rounds_plan["cards"] if card["type"] == "Utility")
+        self.assertIn("in most rounds", smoke_card["response"])
+        self.assertNotIn("every round", smoke_card["response"])
+
+    def test_buy_phase_standard_setup_is_not_a_counter_card(self):
+        plan = self._utility_plan(46)
+
+        self.assertFalse(any(card["type"] == "Utility" for card in plan["cards"]))
+        self.assertEqual(len(plan["standard_setup"]), 1)
+        self.assertIn("Trapwire", plan["standard_setup"][0])
+        self.assertIn("during the buy phase", plan["standard_setup"][0])
+        self.assertIn("46 of 50", plan["standard_setup"][0])
+
+        exact_threshold = self._utility_plan(45)
+        self.assertFalse(any(card["type"] == "Utility" for card in exact_threshold["cards"]))
+        self.assertEqual(len(exact_threshold["standard_setup"]), 1)
+
+        one_live_cast = self._utility_plan(46, live_cast_index=1)
+        self.assertTrue(any(card["type"] == "Utility" for card in one_live_cast["cards"]))
+        self.assertEqual(one_live_cast["standard_setup"], [])
+
+        below_threshold = self._utility_plan(44)
+        self.assertTrue(any(card["type"] == "Utility" for card in below_threshold["cards"]))
+        self.assertEqual(below_threshold["standard_setup"], [])
+
     def test_top_utility_card_matches_merged_estimated_landing_zone(self):
         rounds = pd.DataFrame([
             {
@@ -201,7 +309,7 @@ class CounterPlanTests(unittest.TestCase):
         utility_cards = [card for card in cards if card["type"] == "Utility"]
         self.assertEqual(len(utility_cards), 1)
         card = utility_cards[0]
-        self.assertIn("mostly during 0–20 s", card["tendency"])
+        self.assertIn("mostly in the first 20 s", card["tendency"])
         self.assertEqual(card["evidence"], "30/50 rounds (60%), 2 series.")
         self.assertEqual(card["confidence"], "High")
         self.assertIn(
@@ -316,7 +424,7 @@ class CounterPlanTests(unittest.TestCase):
 
         self.assertIn("across the map pool", lotus_response)
         self.assertNotIn("Ascent A site", lotus_response)
-        self.assertIn("Ascent A site", ascent_response)
+        self.assertIn("on Ascent, at A site", ascent_response)
 
     def test_operator_late_passive_profile_never_gets_first_twenty_advice(self):
         rounds, buys, kills, spawn_positions = self._operator_profile_tables()
@@ -332,7 +440,7 @@ class CounterPlanTests(unittest.TestCase):
         self.assertIn("late", card["response"])
         self.assertIn("passive Op holding deep", card["response"])
         self.assertNotIn("first 20 s", card["response"])
-        self.assertIn("No attack buy snapshots recorded (0 observed)", " ".join(card["facts"]))
+        self.assertIn("No attack buy-phase observations recorded (0 observed)", " ".join(card["facts"]))
         self.assertNotIn("attack 0/0 (0%)", " ".join(card["facts"]))
 
     def test_operator_early_aggressive_profile_gets_matching_advice(self):

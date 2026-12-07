@@ -24,6 +24,7 @@ from app import (
     _navigate_counter_card,
     _padded_axis_range,
     _player_picker,
+    _render_counter_plan_tab,
     _sentinel_summary,
     _separate_zone_markers,
     _set_ability_category,
@@ -32,6 +33,42 @@ from app import (
 
 
 class UtilityMapAppTests(unittest.TestCase):
+    def test_counter_plan_renders_standard_setup_once_as_a_caption(self):
+        def counter_plan_app():
+            import pandas as pd
+            from app import _render_counter_plan_tab
+
+            rounds = pd.DataFrame([
+                {
+                    "series_id": "s1", "game_id": "g1", "round_number": number,
+                    "team_id": "g2", "map": "Lotus", "side": "defender",
+                }
+                for number in range(1, 21)
+            ])
+            tables = {
+                "rounds": rounds,
+                "casts": pd.DataFrame(),
+                "buys": pd.DataFrame(),
+                "kills": pd.DataFrame(),
+                "damage": pd.DataFrame(),
+                "spawn_positions": pd.DataFrame(),
+            }
+            _render_counter_plan_tab(
+                tables, "G2 Esports", "g2", "Lotus", "defense", "defender", {}, None,
+            )
+
+        plan = {
+            "cards": [], "watch_list": [],
+            "standard_setup": ["Trapwire at B site during the buy phase (46/50 defense rounds, 92%)"],
+        }
+        with patch("app._download_report"), patch("app.generate_counter_plan", return_value=plan):
+            app = AppTest.from_function(counter_plan_app).run()
+
+        self.assertFalse(app.exception)
+        lines = [caption.value for caption in app.caption if "Standard setup:" in caption.value]
+        self.assertEqual(len(lines), 1)
+        self.assertIn("Trapwire at B site", lines[0])
+
     def test_player_picker_displays_names_but_returns_player_ids(self):
         def player_picker_app():
             import pandas as pd
@@ -371,8 +408,30 @@ class UtilityMapAppTests(unittest.TestCase):
             100, enough, "Lotus", "defense", operator_rounds=20,
         )
         self.assertIn("Cloud9's", profiled)
-        self.assertIn("0–20 s", profiled)
+        self.assertIn("in the first 20 s", profiled)
         self.assertIn("100% of OXY's defense Operator engagements", profiled)
+
+    def test_all_maps_operator_headline_qualifies_site_with_map(self):
+        engagements = pd.DataFrame({
+            "map": ["Lotus"] * 8 + ["Ascent"] * 2,
+            "seconds_into_round": [5] * 10,
+            "site_label": ["near A site"] * 8 + ["B site"] * 2,
+            "aggressiveness": ["aggressive"] * 10,
+        })
+        headline = _operator_headline(
+            "G2 Esports", {"player_name": "OXY", "rounds": 10, "share": 100},
+            20, engagements, "All maps", "defense", operator_rounds=10,
+        )
+
+        self.assertIn("on Lotus, near A site", headline)
+        self.assertNotIn("at near", headline)
+
+        without_maps = _operator_headline(
+            "G2 Esports", {"player_name": "OXY", "rounds": 10, "share": 100},
+            20, engagements.drop(columns="map"), "All maps", "defense", operator_rounds=10,
+        )
+        self.assertNotIn("at A site", without_maps)
+        self.assertNotIn("near A site", without_maps)
 
     def test_counter_card_navigation_preserves_matching_filters(self):
         state = {}

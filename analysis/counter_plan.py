@@ -4,6 +4,7 @@ import math
 
 import pandas as pd
 
+from analysis.abilities import ability_blocks_vision
 from analysis.operator import (
     aggressiveness_label,
     aggressiveness_score,
@@ -12,7 +13,7 @@ from analysis.operator import (
     operator_engagements,
 )
 from analysis.sites import site_label
-from analysis.text import team_possessive
+from analysis.text import location_phrase, team_possessive, time_window_phrase
 from analysis.zones import (
     CELL_SIZE,
     casts_for_position,
@@ -81,9 +82,9 @@ def _side_gap_confidence(attack, defense):
 def _buy_snapshot_fact(side, summary):
     observed = int(summary.get("observed_rounds", 0))
     if not observed:
-        return f"No {side} buy snapshots recorded (0 observed)."
+        return f"No {side} buy-phase observations recorded (0 observed)."
     return (
-        f"{int(summary.get('held_rounds', 0)):,}/{observed:,} {side} buy snapshots "
+        f"{int(summary.get('held_rounds', 0)):,}/{observed:,} {side} buy-phase observations "
         f"({summary.get('rate', 0):.0f}%)."
     )
 
@@ -93,10 +94,10 @@ def _utility_cards(
 ):
     display_side = "defense" if side == "defender" else "attack"
     if casts.empty:
-        return []
+        return [], []
     denominator = eligible_rounds(rounds, team_id, map_name, side)
     if denominator.empty:
-        return []
+        return [], []
     matched, _ = match_casts_to_rounds(casts, denominator)
     selected = filter_casts(
         matched, seconds_range=(0, 100), include_remote=False, include_buy_phase=True,
@@ -107,11 +108,12 @@ def _utility_cards(
     selected["y"] = pd.to_numeric(selected["y"], errors="coerce")
     selected = selected.dropna(subset=["x", "y"])
     if selected.empty:
-        return []
+        return [], []
     selected["cell_x"] = (selected["x"] / CELL_SIZE).map(math.floor)
     selected["cell_y"] = (selected["y"] / CELL_SIZE).map(math.floor)
     zones = utility_zones(selected, denominator, map_name, site_centres)
     cards = []
+    standard_setup = []
     for zone in zones.itertuples(index=False):
         zone_cells = set(zone.cells)
         cell_matches = pd.Series(
@@ -127,26 +129,45 @@ def _utility_cards(
         if confidence is None:
             continue
         zone_label = str(zone.site_label)
+        location = location_phrase(zone_label)
         ability_name = str(zone.ability_name)
         window, window_count, cast_count = _dominant_cast_window(group)
+        window_phrase = time_window_phrase(window)
         series_count = int(zone.series_count)
+        cast_times = pd.to_numeric(group["seconds_into_round"], errors="coerce")
+        if percentage >= 90 and not cast_times.empty and cast_times.notna().all() and cast_times.lt(0).all():
+            standard_setup.append(
+                f"{ability_name} {location} during the buy phase in {rounds_used:,} of "
+                f"{total_rounds:,} {display_side} rounds ({percentage:.0f}%)"
+            )
+            continue
         if self_scout:
             tendency = (
-                f"Opponents can expect {ability_name} at {zone_label} in {percentage:.0f}% of your "
-                f"{display_side} rounds ({rounds_used:,}/{total_rounds:,}), mostly during {window}."
+                f"Opponents can expect {ability_name} {location} in {percentage:.0f}% of your "
+                f"{display_side} rounds ({rounds_used:,}/{total_rounds:,}), mostly {window_phrase}."
             )
-            title = f"Your {ability_name} at {zone_label}"
+            title = f"Your {ability_name} {location}"
             response = "Consider varying timing or position."
         else:
             tendency = (
-                f"Expect {ability_name} at {zone_label} in {percentage:.0f}% of {display_side} rounds — "
-                f"most casts happen {window}."
+                f"Expect {ability_name} {location} in {percentage:.0f}% of {display_side} rounds — "
+                f"most casts happen {window_phrase}."
             )
-            title = f"{ability_name} at {zone_label}"
-            response = (
-                f"Clear it with utility or avoid the {zone_label} lane before executing; "
-                f"most casts happen {window}."
-            )
+            title = f"{ability_name} {location}"
+            category = str(group.iloc[0]["category"])
+            if category == "placeable":
+                response = "Clear it before you commit."
+            elif category in {"smoke", "stall/wall"} and ability_blocks_vision(zone.ability, zone.agent):
+                frequency = "every round" if percentage >= 90 else "in most rounds" if percentage >= 50 else "in some rounds"
+                response = f"Expect this vision block {frequency}; plan your entry around it."
+            elif category == "damage":
+                response = f"Don't stack on this spot {location} {window_phrase}."
+            elif category == "recon":
+                response = "Expect them to know you're there; play cover or shoot the device."
+            elif category == "flash":
+                response = "Turn away or swing off-angle."
+            else:
+                response = "Vary your timing or position."
         cards.append({
             "type": "Utility",
             "title": title,
@@ -154,7 +175,7 @@ def _utility_cards(
             "evidence": f"{rounds_used:,}/{total_rounds:,} rounds ({percentage:.0f}%), {series_count:,} series.",
             "facts": [
                 f"{rounds_used:,}/{total_rounds:,} {display_side} rounds ({percentage:.0f}%).",
-                f"{window_count:,}/{cast_count:,} casts during {window}; {series_count:,} series.",
+                f"{window_count:,}/{cast_count:,} casts {window_phrase}; {series_count:,} series.",
             ],
             "confidence": confidence,
             "confidence_order": CONFIDENCE_ORDER[confidence],
@@ -171,7 +192,7 @@ def _utility_cards(
             "position_mode": position_mode,
             "navigation_tab": "Utility Map",
         })
-    return cards
+    return cards, standard_setup
 
 
 def _operator_cards(
@@ -222,15 +243,28 @@ def _operator_cards(
                     if defender_spawn is not None and attacker_spawn is not None else None
                 )
                 labels.append(aggressiveness_label(score))
-                if str(event.map).casefold() == str(map_name).casefold():
-                    zone = site_label(event.map, event.x, event.y, site_centres)
-                    if zone not in {"Site unknown", "mid"}:
-                        locations.append(f"{str(event.map).title()} {zone}")
+                zone = site_label(event.map, event.x, event.y, site_centres)
+                if zone != "Site unknown":
+                    locations.append((str(event.map), zone))
             aggression = pd.Series(labels).value_counts()
             aggression_count = int(aggression.sum() - aggression.get("unknown", 0))
             aggressive_count = int(aggression.get("aggressive", 0))
             passive_count = int(aggression.get("passive", 0))
-            location = str(pd.Series(locations).value_counts().index[0]) if locations else None
+            location = None
+            if locations:
+                location_frame = pd.DataFrame(locations, columns=["map", "site"])
+                if str(map_name).casefold() != "all maps":
+                    location_frame = location_frame[
+                        location_frame["map"].str.casefold().eq(str(map_name).casefold())
+                    ]
+                if not location_frame.empty:
+                    most_engaged_map = str(location_frame["map"].value_counts().index[0])
+                    most_common_site = str(
+                        location_frame.loc[
+                            location_frame["map"].eq(most_engaged_map), "site",
+                        ].value_counts().index[0]
+                    )
+                    location = f"on {most_engaged_map.title()}, {location_phrase(most_common_site)}"
 
             early_signal = timing_count >= 10 and early_count / timing_count >= 0.5
             late_signal = timing_count >= 10 and late_count / timing_count >= 0.6
@@ -264,19 +298,19 @@ def _operator_cards(
                 if timing_count < 10 and aggression_count < 10:
                     advice = "Use flashes or smokes to clear likely Operator angles rather than dry-peeking."
                 elif pattern == "early":
-                    zone_detail = f" at {location}" if location else " across the map pool"
+                    zone_detail = f" {location}" if location else " across the map pool"
                     advice = (
                         f"Expect an early, aggressive Op{zone_detail}: don't dry-peek in the first 20 s; "
                         "flash or smoke the angle, or bait with a second player."
                     )
                 elif pattern == "late":
-                    zone_detail = f" at {location}" if location else " across the map pool"
+                    zone_detail = f" {location}" if location else " across the map pool"
                     advice = (
                         f"Expect a passive Op holding deep{zone_detail} later in the round: avoid wide swings late, "
                         "clear deep angles with utility, and force rotations early."
                     )
                 else:
-                    zone_detail = f" around {location}" if location else " across the map pool"
+                    zone_detail = f" {location}" if location else " across the map pool"
                     advice = (
                         f"Expect both early pressure and late deep holds{zone_detail}: avoid isolated dry-peeks, "
                         "clear angles with utility, and vary your timing."
@@ -290,12 +324,12 @@ def _operator_cards(
             ]
             if timing_count:
                 facts.append(
-                    f"Timing: {early_count:,}/{timing_count:,} engagements at 0–20 s; "
+                    f"Timing: {early_count:,}/{timing_count:,} engagements in the first 20 s; "
                     f"{late_count:,}/{timing_count:,} after 20 s."
                 )
             if aggression_count:
                 facts.append(
-                    f"Position proxy: {aggressive_count:,}/{aggression_count:,} aggressive; "
+                    f"Angles: {aggressive_count:,}/{aggression_count:,} aggressive; "
                     f"{passive_count:,}/{aggression_count:,} passive."
                 )
             if not timing_count and not aggression_count:
@@ -306,7 +340,7 @@ def _operator_cards(
                 "tendency": tendency,
                 "evidence": (
                     f"{int(primary['rounds']):,}/{op_rounds:,} Operator rounds ({share:.0f}% holder share); "
-                    f"buy snapshots: defense {int(defense.get('held_rounds', 0)):,}/{int(defense.get('observed_rounds', 0)):,}, "
+                    f"buy-phase observations: defense {int(defense.get('held_rounds', 0)):,}/{int(defense.get('observed_rounds', 0)):,}, "
                     f"attack {int(attack.get('held_rounds', 0)):,}/{int(attack.get('observed_rounds', 0)):,}; "
                     f"{series_count:,} series."
                 ),
@@ -358,8 +392,8 @@ def _operator_cards(
                         f"{series_count:,} series."
                     ),
                     "facts": [
-                        f"{int(higher['held_rounds']):,}/{int(higher['observed_rounds']):,} {higher_side} buy snapshots ({higher['rate']:.0f}%).",
-                        f"{int(lower['held_rounds']):,}/{int(lower['observed_rounds']):,} {lower_side} buy snapshots ({lower['rate']:.0f}%).",
+                        f"{int(higher['held_rounds']):,}/{int(higher['observed_rounds']):,} {higher_side} buy-phase observations ({higher['rate']:.0f}%).",
+                        f"{int(lower['held_rounds']):,}/{int(lower['observed_rounds']):,} {lower_side} buy-phase observations ({lower['rate']:.0f}%).",
                         f"{difference:.0f}-point gap across {series_count:,} series.",
                     ],
                     "confidence": confidence,
@@ -393,9 +427,10 @@ def generate_counter_plan(
 ):
     """Build ranked strong tendencies and lower-confidence watch-list entries."""
     site_centres = site_centres or {}
-    cards = _utility_cards(
+    utility_cards, standard_setup = _utility_cards(
         rounds, casts, team_id, team_name, map_name, side, site_centres, self_scout, position_mode,
     )
+    cards = utility_cards
     cards.extend(_operator_cards(
         rounds, buys, kills, damage, spawn_positions, team_id, team_name, map_name, side,
         site_centres, self_scout, spawn_estimates,
@@ -403,4 +438,4 @@ def generate_counter_plan(
     sort_key = lambda card: (card["confidence_order"], -card["frequency"], card["type"], card["tendency"])
     strong = sorted((card for card in cards if card["confidence"] != "Low"), key=sort_key)
     watch_list = sorted((card for card in cards if card["confidence"] == "Low"), key=sort_key)
-    return {"cards": strong[:8], "watch_list": watch_list}
+    return {"cards": strong[:8], "watch_list": watch_list, "standard_setup": standard_setup}

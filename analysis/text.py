@@ -10,6 +10,35 @@ def team_possessive(team_name):
     return f"{name}'" if name.casefold().endswith("s") else f"{name}'s"
 
 
+def location_phrase(label):
+    location = str(label or "").strip()
+    normalized = location.casefold()
+    if normalized in {"", "site unknown", "unlabeled area"}:
+        return "in an unlabeled area"
+    if normalized == "mid":
+        return "in mid"
+    if normalized.startswith("near "):
+        return f"near {location[5:]}"
+    if " site" in normalized:
+        return f"at {location}"
+    return f"in {location}"
+
+
+def time_window_phrase(bucket):
+    return {
+        "buy phase": "during the buy phase",
+        "0–20 s": "in the first 20 s",
+        "20–40 s": "between 20 and 40 s",
+        "40 s+": "after 40 s",
+    }.get(str(bucket), "at an unknown time")
+
+
+def standard_setup_line(items):
+    if not items:
+        return None
+    return f"Standard setup: {'; '.join(str(item) for item in items)}."
+
+
 def player_labels(players, team_name=None):
     """Return readable, ID-keyed player labels, disambiguating shared names by team."""
     records = defaultdict(list)

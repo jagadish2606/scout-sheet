@@ -7,7 +7,7 @@ It reads official GRID match data and answers three questions a coach would othe
 ## At a glance
 
 - **Coverage:** all 857 VALORANT series in the GRID data are processed, and 817 of them produced round data. That gives 160 teams across 10 circuits: VCT Americas, Masters and eight Game Changers circuits.
-- **Tests:** 85 automated tests.
+- **Tests:** 89 automated tests.
 - **Data license:** no GRID data and no cache files are in this repository. See [Data and license](#data-and-license).
 
 ## Documentation
@@ -103,7 +103,7 @@ Steps 3 to 6 were run in order in a fresh clone on macOS 15 (Apple M4 Pro). The 
    uv run python -m unittest discover -s tests
    ```
 
-   All 85 tests run once a cache exists. Before that, one test that compares both tabs on real cached data is skipped.
+   All 89 tests run once a cache exists. Before that, one test that compares both tabs on real cached data is skipped.
 
 ### First look
 
@@ -122,7 +122,7 @@ Steps 3 to 6 were run in order in a fresh clone on macOS 15 (Apple M4 Pro). The 
 - `build_cache.py` streams the local GRID feeds and writes derived tables only to the git-ignored `cache/` directory: `rounds.parquet`, `casts.parquet`, `kills.parquet`, `damage.parquet`, `buys.parquet`, `spawn_positions.parquet` and `plants.parquet`, plus map silhouettes, site centres and spawn estimates.
 - The app reads those cached tables only. It never needs to copy GRID data into this repository.
 - Invalid sessions and rolled-back games are excluded.
-- Cast, kill and damage timing is relative to `round-ended-freezetime`, so negative times represent buy phase.
+- Cast, kill and damage timing starts when the buy phase ends, so negative times are during the buy phase.
 - Missing or generic player names are replaced only when `meta/players.csv` provides a more informative name.
 - `--all` runs several worker processes and saves each series separately in `cache/series_shards/`, so an interrupted build resumes. It prints progress and an ETA, and merges the series with bounded memory.
 
@@ -138,16 +138,17 @@ Steps 3 to 6 were run in order in a fresh clone on macOS 15 (Apple M4 Pro). The 
 
 ### Operator Profiler
 
-- It reports freeze-end buy-snapshot coverage, Operator-round shares and handoffs, plus defense kill/damage encounters by the freeze-time holder.
+- It reports how often an Operator was held at the end of the buy phase, Operator-round shares and handoffs, plus defense kill/damage encounters by the player who held it then.
 - Select a single map for the engagement chart. `All maps` provides aggregate timing evidence without mixing coordinates.
 - The possession strip shows the 15 most recent games first (expand to show all), with date, opponent, map and game number. Possession does not track later pickups or drops.
 - Timing and angle claims require at least 10 player engagements.
-- Aggressiveness uses the median freeze-end anchors in `cache/spawn_estimates.json`, calculated from every cached team. For a map without a saved estimate, it falls back to the selected team's own positions.
+- Aggressiveness uses estimated spawn positions from all matches when available. For a map without an estimate, it falls back to the selected team's median positions at the end of the buy phase.
 
 ### Counter Plan
 
 - Cards are created locally by rules from the same cached analyses.
 - Utility cards stay scoped to the selected map. They use the Utility Map's merged zones and position setting, so the same habit shows the same rounds and percentage on both tabs.
+- Utility used in at least 90% of rounds and only during the buy phase is shown once as a small Standard setup line, not as a top card.
 - Operator-holder, buy-rate, timing and position evidence is aggregated across maps for the selected side.
 - Confidence is High at 40+ rounds and 50%+ prevalence, and Medium at 20+ rounds and 35%+ prevalence. The Watch list shows Low-confidence tendencies at 25% to under 35% with at least 20 rounds.
 - Cloud9 and Cloud9 GC see self-scout wording and recommendations from their own point of view.

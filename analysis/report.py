@@ -14,6 +14,7 @@ from analysis.counter_plan import generate_counter_plan
 from analysis.landing import build_walkable_mask
 from analysis.operator import calculate_buy_rates
 from analysis.sites import disambiguate_zone_labels, label_zones
+from analysis.text import location_phrase, standard_setup_line
 from analysis.zones import aggregate_zone_cells, eligible_rounds, filter_casts, match_casts_to_rounds, merge_zone_cells
 
 
@@ -110,7 +111,7 @@ def _operator_summary(rounds, buys, team_id, map_name, selected_side, team_name)
     holder_rounds = int(selected["overall"]["held_rounds"])
     primary = selected["players"].iloc[0] if not selected["players"].empty else None
     if primary is None:
-        holder = "No freeze-time Operator holder was recorded in the selected sample."
+        holder = "No Operator holder was recorded at the end of the buy phase in the selected sample."
     else:
         holder = (
             f"{escape(str(primary['player_name']))} was the leading holder, appearing in "
@@ -118,9 +119,9 @@ def _operator_summary(rounds, buys, team_id, map_name, selected_side, team_name)
         )
     return (
         f"<p><b>{escape(team_name)}</b> held an Operator in {held:,}/{observed:,} recorded {escape(selected_side)} "
-        f"buy snapshots ({rate:.0f}%).</p><p>{holder}</p>"
-        f"<p class='muted'>Snapshot coverage: {observed:,}/{int(side_rates.get('eligible_rounds', 0)):,} rounds; "
-        "freeze-time possession does not track later pickups or drops.</p>"
+        f"buy-phase observations ({rate:.0f}%).</p><p>{holder}</p>"
+        f"<p class='muted'>Recorded observations: {observed:,}/{int(side_rates.get('eligible_rounds', 0)):,} rounds; "
+        "possession at the end of the buy phase does not track later pickups or drops.</p>"
     )
 
 
@@ -131,10 +132,14 @@ def _counter_cards(tables, team_name, team_id, map_name, utility_map, side, site
         self_scout=team_name in {"Cloud9", "Cloud9 GC"},
         spawn_estimates=spawn_estimates,
     )
+    blocks = []
+    setup_line = standard_setup_line(plan.get("standard_setup", []))
+    if setup_line:
+        blocks.append(f"<p class='muted'>{escape(setup_line)}</p>")
     cards = plan["cards"][:3]
     if not cards:
-        return "<p class='muted'>No strong Counter Plan tendencies met the current evidence thresholds.</p>"
-    blocks = []
+        blocks.append("<p class='muted'>No strong Counter Plan tendencies met the current evidence thresholds.</p>")
+        return "".join(blocks)
     for card in cards:
         facts = "".join(f"<li>{escape(str(fact))}</li>" for fact in card["facts"][:3])
         blocks.append(
@@ -199,13 +204,10 @@ def generate_scouting_report(
         utility_insight = f"No placeable hot-zone evidence for {escape(team_name)} on {escape(spatial_title)} yet."
     else:
         strongest = zones.iloc[0]
-        location = str(strongest["site_label"])
-        location_phrase = location if location.casefold().startswith("near ") else f"at {location}"
-        if location.casefold() == "mid":
-            location_phrase = "through mid"
+        location = location_phrase(strongest["site_label"])
         utility_insight = (
             f"{escape(team_name)} most often use {escape(str(strongest['ability_name']))} "
-            f"{escape(location_phrase)} in {float(strongest['percentage']):.0f}% of "
+            f"{escape(location)} in {float(strongest['percentage']):.0f}% of "
             f"{escape(selected_side)} rounds ({int(strongest['rounds_used']):,}/{int(strongest['total_rounds']):,})."
         )
     operator_markup = _operator_summary(rounds, tables["buys"], team_id, map_name, selected_side, team_name)
@@ -255,7 +257,7 @@ def generate_scouting_report(
 <header><h1>{escape(str(team_name))} · Scouting Report</h1>
 <div class="meta">{escape(map_title)} · {escape(selected_side.title())} · Data: {escape(dates)} · Generated {escape(report_date)}</div></header>
 <div class="insight">{utility_insight}{scope_note}{(' ' + escape(sample_note)) if sample_note else ''}</div>
-<div class="grid"><section class="panel"><h2>Utility hot zones</h2><div class="meta">{escape(spatial_title)} · placeable utility · estimated locations use aim and the observed-position wall mask.</div>
+<div class="grid"><section class="panel"><h2>Utility hot zones</h2><div class="meta">{escape(spatial_title)} · placeable utility · estimated locations use aim direction and estimated wall boundaries.</div>
 <div class="map">{image_markup}</div></section>
 <section class="panel"><h2>Top 3 zones</h2><ol>{_zone_rows(zones, selected_side, spatial_title)}</ol></section></div>
 <div class="grid"><section class="panel operator"><h2>Operator summary</h2>{operator_markup}</section>
