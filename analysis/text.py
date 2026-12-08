@@ -26,10 +26,10 @@ def location_phrase(label):
 
 def time_window_phrase(bucket):
     return {
-        "buy phase": "during the buy phase",
+        "buy phase": "set up before the round starts — expect it waiting when you arrive",
         "0–20 s": "in the first 20 s",
-        "20–40 s": "between 20 and 40 s",
-        "40 s+": "after 40 s",
+        "20–40 s": "later in the round",
+        "40 s+": "later in the round",
     }.get(str(bucket), "at an unknown time")
 
 

@@ -70,6 +70,18 @@ def _card_confidence(rounds, percentage):
     return None
 
 
+def _site_zone_variant(zone_label):
+    label = str(zone_label).casefold()
+    is_near = label.startswith("near ")
+    site_label = label[5:] if is_near else label
+    site_label = site_label.split(" (", 1)[0]
+    if site_label.endswith(" site"):
+        site_letter = site_label[:-5]
+        if len(site_letter) == 1 and site_letter.isalpha():
+            return site_letter.upper(), is_near
+    return None
+
+
 def _side_gap_confidence(attack, defense):
     sample_size = min(int(attack.get("observed_rounds", 0)), int(defense.get("observed_rounds", 0)))
     if sample_size >= 40:
@@ -112,8 +124,7 @@ def _utility_cards(
     selected["cell_x"] = (selected["x"] / CELL_SIZE).map(math.floor)
     selected["cell_y"] = (selected["y"] / CELL_SIZE).map(math.floor)
     zones = utility_zones(selected, denominator, map_name, site_centres)
-    cards = []
-    standard_setup = []
+    zone_entries = []
     for zone in zones.itertuples(index=False):
         zone_cells = set(zone.cells)
         cell_matches = pd.Series(
@@ -122,36 +133,86 @@ def _utility_cards(
         )
         ability_matches = selected["ability"].fillna("Unknown").astype(str).eq(str(zone.ability))
         group = selected[ability_matches & cell_matches]
-        rounds_used = int(zone.rounds_used)
-        total_rounds = int(zone.total_rounds)
-        percentage = float(zone.percentage)
+        zone_entries.append({"zone": zone, "group": group, "zone_label": str(zone.site_label)})
+
+    paired_zones = {}
+    site_variants = {}
+    for index, entry in enumerate(zone_entries):
+        variant = _site_zone_variant(entry["zone_label"])
+        if variant is None:
+            continue
+        site_letter, is_near = variant
+        key = (str(entry["zone"].ability), site_letter)
+        site_variants.setdefault(key, {}).setdefault(is_near, []).append(index)
+    paired_indices = set()
+    for (_ability, site_letter), variants in site_variants.items():
+        if False not in variants or True not in variants:
+            continue
+        indices = sorted(variants[False] + variants[True])
+        paired_indices.update(indices)
+        combined_group = pd.concat([zone_entries[index]["group"] for index in indices])
+        combined_round_keys = {
+            round_key
+            for index in indices
+            for round_key in zone_entries[index]["zone"].round_keys
+        }
+        first_zone = zone_entries[indices[0]]["zone"]
+        dominant_agent = combined_group["agent"].fillna("Unknown").astype(str).value_counts().index[0]
+        paired_zones[indices[0]] = {
+            "zone": first_zone._replace(agent=dominant_agent),
+            "group": combined_group,
+            "zone_label": f"{site_letter} site",
+            "location": f"at or near {site_letter} site",
+            "rounds_used": len(combined_round_keys),
+            "total_rounds": int(first_zone.total_rounds),
+            "series_count": len({round_key[0] for round_key in combined_round_keys}),
+        }
+
+    cards = []
+    standard_setup = []
+    for index, entry in enumerate(zone_entries):
+        if index in paired_indices and index not in paired_zones:
+            continue
+        entry = paired_zones.get(index, entry)
+        zone = entry["zone"]
+        group = entry["group"]
+        rounds_used = int(entry.get("rounds_used", zone.rounds_used))
+        total_rounds = int(entry.get("total_rounds", zone.total_rounds))
+        percentage = 100 * rounds_used / total_rounds if total_rounds else 0
         confidence = _card_confidence(total_rounds, percentage)
         if confidence is None:
             continue
-        zone_label = str(zone.site_label)
-        location = location_phrase(zone_label)
+        location = entry.get("location", location_phrase(entry["zone_label"]))
         ability_name = str(zone.ability_name)
         window, window_count, cast_count = _dominant_cast_window(group)
         window_phrase = time_window_phrase(window)
-        series_count = int(zone.series_count)
+        series_count = int(entry.get("series_count", zone.series_count))
         cast_times = pd.to_numeric(group["seconds_into_round"], errors="coerce")
-        if percentage >= 90 and not cast_times.empty and cast_times.notna().all() and cast_times.lt(0).all():
+        buy_phase_share = cast_times.lt(0).sum() / len(cast_times) if not cast_times.empty else 0
+        if percentage >= 90 and buy_phase_share >= 0.95:
             standard_setup.append(
-                f"{ability_name} {location} during the buy phase in {rounds_used:,} of "
+                f"{ability_name} {location}: {window_phrase}; used in {rounds_used:,} of "
                 f"{total_rounds:,} {display_side} rounds ({percentage:.0f}%)"
             )
             continue
         if self_scout:
-            tendency = (
-                f"Opponents can expect {ability_name} {location} in {percentage:.0f}% of your "
-                f"{display_side} rounds ({rounds_used:,}/{total_rounds:,}), mostly {window_phrase}."
-            )
+            if window == "buy phase":
+                tendency = (
+                    f"Opponents can expect {ability_name} {location} in {percentage:.0f}% of your "
+                    f"{display_side} rounds ({rounds_used:,}/{total_rounds:,}) — {window_phrase}."
+                )
+            else:
+                tendency = (
+                    f"Opponents can expect {ability_name} {location} in {percentage:.0f}% of your "
+                    f"{display_side} rounds ({rounds_used:,}/{total_rounds:,}), mostly {window_phrase}."
+                )
             title = f"Your {ability_name} {location}"
             response = "Consider varying timing or position."
         else:
+            timing = window_phrase if window == "buy phase" else f"most casts happen {window_phrase}"
             tendency = (
                 f"Expect {ability_name} {location} in {percentage:.0f}% of {display_side} rounds — "
-                f"most casts happen {window_phrase}."
+                f"{timing}."
             )
             title = f"{ability_name} {location}"
             category = str(group.iloc[0]["category"])
@@ -161,7 +222,10 @@ def _utility_cards(
                 frequency = "every round" if percentage >= 90 else "in most rounds" if percentage >= 50 else "in some rounds"
                 response = f"Expect this vision block {frequency}; plan your entry around it."
             elif category == "damage":
-                response = f"Don't stack on this spot {location} {window_phrase}."
+                if window == "buy phase":
+                    response = f"Don't stack on this spot {location}; expect it waiting when you arrive."
+                else:
+                    response = f"Don't stack on this spot {location} {window_phrase}."
             elif category == "recon":
                 response = "Expect them to know you're there; play cover or shoot the device."
             elif category == "flash":
@@ -175,7 +239,11 @@ def _utility_cards(
             "evidence": f"{rounds_used:,}/{total_rounds:,} rounds ({percentage:.0f}%), {series_count:,} series.",
             "facts": [
                 f"{rounds_used:,}/{total_rounds:,} {display_side} rounds ({percentage:.0f}%).",
-                f"{window_count:,}/{cast_count:,} casts {window_phrase}; {series_count:,} series.",
+                (
+                    f"{window_count:,}/{cast_count:,} casts: {window_phrase}. {series_count:,} series."
+                    if window == "buy phase"
+                    else f"{window_count:,}/{cast_count:,} casts {window_phrase}; {series_count:,} series."
+                ),
             ],
             "confidence": confidence,
             "confidence_order": CONFIDENCE_ORDER[confidence],

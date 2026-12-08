@@ -22,7 +22,12 @@ class CounterPlanTests(unittest.TestCase):
             "player_id", "player_name", "agent", "has_operator",
         ])
 
-    def _utility_plan(self, used_rounds, live_cast_index=None):
+    def _utility_plan(self, used_rounds, live_cast_index=None, in_round_seconds=10):
+        live_cast_indices = (
+            set() if live_cast_index is None
+            else {live_cast_index} if isinstance(live_cast_index, int)
+            else set(live_cast_index)
+        )
         rounds = pd.DataFrame([
             {
                 "series_id": "s1", "game_id": "g1", "round_number": number,
@@ -35,7 +40,8 @@ class CounterPlanTests(unittest.TestCase):
                 "series_id": "s1", "game_id": "g1", "round_number": number,
                 "team_id": "g2", "map": "Lotus", "side": "defender",
                 "player_id": "p1", "player_name": "Player", "agent": "cypher",
-                "ability": "trapwire", "seconds_into_round": 10 if number == live_cast_index else -10,
+                "ability": "trapwire",
+                "seconds_into_round": in_round_seconds if number in live_cast_indices else -10,
                 "x": 6368.0, "y": 668.2,
             }
             for number in range(1, used_rounds + 1)
@@ -109,7 +115,8 @@ class CounterPlanTests(unittest.TestCase):
         self.assertFalse(any(card["type"] == "Utility" for card in plan["cards"]))
         self.assertEqual(len(plan["standard_setup"]), 1)
         self.assertIn("Trapwire", plan["standard_setup"][0])
-        self.assertIn("during the buy phase", plan["standard_setup"][0])
+        self.assertIn("set up before the round starts — expect it waiting when you arrive", plan["standard_setup"][0])
+        self.assertNotIn("during the buy phase", plan["standard_setup"][0])
         self.assertIn("46 of 50", plan["standard_setup"][0])
 
         exact_threshold = self._utility_plan(45)
@@ -117,12 +124,76 @@ class CounterPlanTests(unittest.TestCase):
         self.assertEqual(len(exact_threshold["standard_setup"]), 1)
 
         one_live_cast = self._utility_plan(46, live_cast_index=1)
-        self.assertTrue(any(card["type"] == "Utility" for card in one_live_cast["cards"]))
-        self.assertEqual(one_live_cast["standard_setup"], [])
+        self.assertFalse(any(card["type"] == "Utility" for card in one_live_cast["cards"]))
+        self.assertEqual(len(one_live_cast["standard_setup"]), 1)
+
+        two_live_casts = self._utility_plan(46, live_cast_index=(1, 2))
+        self.assertFalse(any(card["type"] == "Utility" for card in two_live_casts["cards"]))
+        self.assertEqual(len(two_live_casts["standard_setup"]), 1)
+
+        below_cast_threshold = self._utility_plan(46, live_cast_index=(1, 2, 3))
+        self.assertTrue(any(card["type"] == "Utility" for card in below_cast_threshold["cards"]))
+        self.assertEqual(below_cast_threshold["standard_setup"], [])
 
         below_threshold = self._utility_plan(44)
         self.assertTrue(any(card["type"] == "Utility" for card in below_threshold["cards"]))
         self.assertEqual(below_threshold["standard_setup"], [])
+
+    def test_buy_phase_utility_card_says_to_expect_it_waiting(self):
+        plan = self._utility_plan(40)
+        card = next(card for card in plan["cards"] if card["type"] == "Utility")
+
+        self.assertIn("set up before the round starts — expect it waiting when you arrive", card["tendency"])
+        self.assertIn("set up before the round starts — expect it waiting when you arrive", card["facts"][1])
+        self.assertNotIn("during the buy phase", " ".join([card["tendency"], *card["facts"], card["response"]]))
+
+    def test_later_in_round_utility_card_uses_later_timing_wording(self):
+        plan = self._utility_plan(40, live_cast_index=range(1, 41), in_round_seconds=30)
+        card = next(card for card in plan["cards"] if card["type"] == "Utility")
+
+        self.assertIn("later in the round", card["tendency"])
+
+    def test_site_and_near_site_zones_combine_distinct_rounds_in_cards_and_watch_list(self):
+        rounds = pd.DataFrame([
+            {
+                "series_id": "s1", "game_id": "g1", "round_number": number,
+                "team_id": "c9", "map": "Lotus", "side": "defender",
+            }
+            for number in range(1, 51)
+        ])
+        site_centres = {"lotus": {"A": {"x": 0.0, "y": 0.0}}}
+        empty_events = pd.DataFrame()
+
+        def make_plan(site_rounds, near_rounds):
+            casts = pd.DataFrame([
+                {
+                    "series_id": "s1", "game_id": "g1", "round_number": number,
+                    "team_id": "c9", "map": "Lotus", "side": "defender",
+                    "player_id": "p1", "player_name": "Player", "agent": "cypher",
+                    "ability": "trapwire", "seconds_into_round": 10.0,
+                    "x": x, "y": 0.0,
+                }
+                for x, cast_rounds in ((0.0, site_rounds), (2500.0, near_rounds))
+                for number in cast_rounds
+            ])
+            return generate_counter_plan(
+                rounds, casts, self._empty_buys(), empty_events, empty_events, empty_events,
+                "c9", "Cloud9", "Lotus", "defender", site_centres,
+            )
+
+        main_plan = make_plan(range(1, 21), range(20, 40))
+        main_utility_cards = [card for card in main_plan["cards"] if card["type"] == "Utility"]
+        self.assertEqual(len(main_utility_cards), 1)
+        self.assertEqual(main_utility_cards[0]["title"], "Trapwire at or near A site")
+        self.assertEqual(main_utility_cards[0]["rounds"], 39)
+        self.assertEqual(main_utility_cards[0]["frequency"], 78.0)
+
+        watch_plan = make_plan(range(1, 9), range(8, 16))
+        watch_utility_cards = [card for card in watch_plan["watch_list"] if card["type"] == "Utility"]
+        self.assertEqual(len(watch_utility_cards), 1)
+        self.assertEqual(watch_utility_cards[0]["title"], "Trapwire at or near A site")
+        self.assertEqual(watch_utility_cards[0]["rounds"], 15)
+        self.assertEqual(watch_utility_cards[0]["frequency"], 30.0)
 
     def test_top_utility_card_matches_merged_estimated_landing_zone(self):
         rounds = pd.DataFrame([

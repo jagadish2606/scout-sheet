@@ -6,7 +6,7 @@ Cloud9 x JetBrains hackathon, Category 1: VALORANT tactical scouting
 
 Scouting an opponent can mean hours of manual VOD review, noting utility use, Operator holders and repeating habits. Scout Sheet answers those questions from GRID data and shows the round counts behind every claim.
 
-It runs locally using rules, not an external AI service. The project has 89 tests.
+It runs locally using rules, not an external AI service. The project has 92 tests.
 
 ## GRID data used
 
@@ -81,7 +81,7 @@ Each card shows the tendency, counts, confidence and response.
 
 Both conditions must hold; anything weaker is not shown. For utility cards the sample is the team's rounds on that map and side; for the holder card it is Operator rounds. The side economy card is High when the smaller side has 40+ snapshots and Medium at 20+. Strong cards are sorted by confidence, then frequency, and at most eight are shown.
 
-Utility cards use the Utility Map's merged zones and the same position setting (estimated landing by default). A utility used in at least 90% of rounds and only during the buy phase is listed once as a small Standard setup line instead of a top card.
+Utility cards use the Utility Map's merged zones and the same position setting (estimated landing by default). A utility used in at least 90% of rounds, with at least 95% of casts made before the round starts, is listed once as a small Standard setup line instead of a top card.
 
 ## Self-scout mode
 

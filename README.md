@@ -7,7 +7,7 @@ It reads official GRID match data and answers three questions a coach would othe
 ## At a glance
 
 - **Coverage:** all 857 VALORANT series in the GRID data are processed, and 817 of them produced round data. That gives 160 teams across 10 circuits: VCT Americas, Masters and eight Game Changers circuits.
-- **Tests:** 89 automated tests.
+- **Tests:** 92 automated tests.
 - **Data license:** no GRID data and no cache files are in this repository. See [Data and license](#data-and-license).
 
 ## Documentation
@@ -103,7 +103,7 @@ Steps 3 to 6 were run in order in a fresh clone on macOS 15 (Apple M4 Pro). The 
    uv run python -m unittest discover -s tests
    ```
 
-   All 89 tests run once a cache exists. Before that, one test that compares both tabs on real cached data is skipped.
+   All 92 tests run once a cache exists. Before that, one test that compares both tabs on real cached data is skipped.
 
 ### First look
 
@@ -148,7 +148,7 @@ Steps 3 to 6 were run in order in a fresh clone on macOS 15 (Apple M4 Pro). The 
 
 - Cards are created locally by rules from the same cached analyses.
 - Utility cards stay scoped to the selected map. They use the Utility Map's merged zones and position setting, so the same habit shows the same rounds and percentage on both tabs.
-- Utility used in at least 90% of rounds and only during the buy phase is shown once as a small Standard setup line, not as a top card.
+- Utility used in at least 90% of rounds, with at least 95% of casts made before the round starts, is shown once as a small Standard setup line, not as a top card.
 - Operator-holder, buy-rate, timing and position evidence is aggregated across maps for the selected side.
 - Confidence is High at 40+ rounds and 50%+ prevalence, and Medium at 20+ rounds and 35%+ prevalence. The Watch list shows Low-confidence tendencies at 25% to under 35% with at least 20 rounds.
 - Cloud9 and Cloud9 GC see self-scout wording and recommendations from their own point of view.
